@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orbit Receipts — Stellar Invoice Verifier</title>
+<style>
+:root{--bg:#0b1020;--card:#151c33;--ink:#eef2ff;--mut:#9fb0d8;--acc:#7c5cff;--ok:#2ee6a8;--bad:#ff6b7a;--line:#2a3560}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:radial-gradient(900px 500px at 80% -10%,#2a1e6e,transparent),var(--bg);color:var(--ink)}
+.wrap{max-width:1080px;margin:auto;padding:28px 18px 60px}h1{font-size:42px;margin:6px 0}h2{margin:0 0 12px;font-size:20px}.sub{color:var(--mut);max-width:760px;line-height:1.55}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px;margin-top:20px}.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+label{display:block;font-size:13px;color:var(--mut);margin:12px 0 5px}input,select{width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:#0e1430;color:var(--ink);font:inherit}
+button{background:var(--acc);color:#fff;border:0;padding:11px 16px;border-radius:10px;font-weight:650;cursor:pointer;margin:14px 8px 0 0}button.ghost{background:#232c52}button:hover{filter:brightness(1.12)}
+.out{white-space:pre-wrap;word-break:break-all;background:#0a0f24;border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:14px;font:13px/1.55 ui-monospace,monospace;min-height:44px}
+.pill{display:inline-block;padding:4px 10px;border-radius:999px;background:#232c52;color:var(--mut);font-size:12px}.ok{color:var(--ok)}.bad{color:var(--bad)}a{color:#b7a6ff}small{color:var(--mut);line-height:1.5}
+</style></head><body><div class="wrap">
+<span class="pill">Stellar Hacks: Full Orbit · testnet-first · no wallet needed to verify</span>
+<h1>🛰️ Orbit Receipts</h1>
+<p class="sub">Freelancers and small merchants get paid in XLM, but proving <em>which</em> payment settled <em>which</em> invoice is manual. Orbit Receipts creates a SEP-7 payment request with a unique memo, then verifies settlement directly against live Stellar Horizon data — destination, amount, asset and memo — and shows live Soroban RPC health. Read-only: it never asks for keys, never connects a wallet, and cannot move funds.</p>
+<label>Network</label><select id="net"><option value="testnet" selected>Testnet (default)</option><option value="mainnet">Mainnet (read-only)</option></select>
+<div class="grid">
+<section class="card"><h2>1 · Create invoice</h2>
+<label>Destination account (G…)</label><input id="dest" placeholder="G..." autocomplete="off">
+<label>Amount</label><input id="amount" type="number" step="0.0000001" min="0" placeholder="25">
+<label>Asset</label><select id="asset"><option value="native">XLM (native)</option><option value="USDC">USDC (enter issuer below)</option><option value="custom">Custom code:issuer</option></select>
+<label>Issuer / custom CODE:ISSUER (only for non-native)</label><input id="issuer" placeholder="G... or EURC:G...">
+<label>Memo / invoice ID (max 28 bytes)</label><input id="memo" placeholder="INV-2026-001">
+<button id="make">Create SEP-7 request</button><button class="ghost" id="copyUri">Copy payment URI</button>
+<div class="out" id="invoiceOut">Fill the form — a shareable verification link and a SEP-7 URI appear here.</div></section>
+<section class="card"><h2>2 · Verify settlement</h2>
+<label>Transaction hash (optional — leave empty to scan the destination account)</label><input id="txhash" placeholder="64 hex characters" autocomplete="off">
+<button id="verify">Verify against invoice</button><button class="ghost" id="sample">Load latest testnet tx</button>
+<div class="out" id="verifyOut">Verdict appears here: PAID only when destination, amount, asset and memo all match a successful on-chain payment.</div>
+<small>Scanning checks the 50 most recent payments to the destination and fetches each candidate transaction to compare its memo.</small></section>
+<section class="card"><h2>3 · Live Stellar status</h2>
+<button id="status">Refresh Horizon + Soroban RPC</button>
+<div class="out" id="statusOut">Loading live network data…</div>
+<label>Account lookup (balances)</label><input id="acct" placeholder="G...">
+<button class="ghost" id="lookup">Look up account</button><div class="out" id="acctOut">—</div></section>
+</div>
+<p><small>Companion Soroban contract (milestone vault, Rust) lives in <code>contracts/milestone_vault</code> in the repository. This page talks to Horizon and Soroban RPC only; signing stays in the payer's own wallet via the SEP-7 URI.</small></p>
+</div>
+<script>
+const NETS={testnet:{horizon:'https://horizon-testnet.stellar.org',rpc:'https://soroban-testnet.stellar.org',pass:'Test SDF Network ; September 2015',expert:'https://stellar.expert/explorer/testnet'},mainnet:{horizon:'https://horizon.stellar.org',rpc:'https://mainnet.sorobanrpc.com',pass:'Public Global Stellar Network ; September 2015',expert:'https://stellar.expert/explorer/public'}};
+const $=id=>document.getElementById(id);const net=()=>NETS[$('net').value];
+const isG=s=>/^G[A-Z2-7]{55}$/.test((s||'').trim());
+function assetParts(){const a=$('asset').value;if(a==='native')return{code:'XLM',issuer:null};if(a==='USDC')return{code:'USDC',issuer:$('issuer').value.trim()};const p=$('issuer').value.trim().split(':');return{code:(p[0]||'').toUpperCase(),issuer:p[1]||''};}
+function invoice(){return{dest:$('dest').value.trim(),amount:$('amount').value.trim(),memo:$('memo').value.trim(),...assetParts()};}
+function validate(inv){if(!isG(inv.dest))return 'Destination must be a valid G-address (56 chars).';if(!(Number(inv.amount)>0))return 'Amount must be greater than 0.';if(!inv.memo)return 'Memo / invoice ID is required — it links payment to invoice.';if(new TextEncoder().encode(inv.memo).length>28)return 'Memo exceeds 28 bytes (Stellar text memo limit).';if(inv.issuer!==null&&!isG(inv.issuer))return 'Non-native asset needs a valid issuer G-address.';return null;}
+let lastUri='';
+$('make').onclick=()=>{const inv=invoice();const err=validate(inv);if(err){$('invoiceOut').innerHTML='<span class=bad>'+err+'</span>';return;}
+const q=new URLSearchParams({destination:inv.dest,amount:inv.amount,memo:inv.memo,memo_type:'MEMO_TEXT'});
+if(inv.issuer){q.set('asset_code',inv.code);q.set('asset_issuer',inv.issuer);}
+if($('net').value==='testnet')q.set('network_passphrase',net().pass);
+lastUri='web+stellar:pay?'+q.toString();
+const share=location.origin+location.pathname+'#'+new URLSearchParams({net:$('net').value,dest:inv.dest,amount:inv.amount,memo:inv.memo,code:inv.code,issuer:inv.issuer||''});
+$('invoiceOut').textContent='SEP-7 payment URI (open in a Stellar wallet):\n'+lastUri+'\n\nShareable verification link:\n'+share;};
+$('copyUri').onclick=async()=>{if(!lastUri)$('make').click();if(lastUri){await navigator.clipboard.writeText(lastUri);$('invoiceOut').textContent+='\n\nCopied ✓';}};
+async function jget(url){const r=await fetch(url);if(!r.ok)throw new Error('HTTP '+r.status+' from '+url);return r.json();}
+function paymentMatches(p,inv){const code=p.asset_type==='native'?'XLM':p.asset_code;const issuer=p.asset_type==='native'?null:p.asset_issuer;return p.type==='payment'&&p.to===inv.dest&&Math.abs(Number(p.amount)-Number(inv.amount))<1e-7&&code===inv.code&&(issuer||null)===(inv.issuer||null);}
+async function checkTx(hash,inv){const tx=await jget(net().horizon+'/transactions/'+hash);const pays=await jget(net().horizon+'/transactions/'+hash+'/payments?limit=100');const hit=(pays._embedded.records||[]).find(p=>paymentMatches(p,inv));return{tx,hit,memoOk:(tx.memo||'')===inv.memo};}
+$('verify').onclick=async()=>{const inv=invoice();const err=validate(inv);const out=$('verifyOut');if(err){out.innerHTML='<span class=bad>'+err+'</span>';return;}out.textContent='Checking live Stellar data…';
+try{const hash=$('txhash').value.trim().toLowerCase();
+if(hash){if(!/^[0-9a-f]{64}$/.test(hash))throw new Error('Tx hash must be 64 hex characters.');const{tx,hit,memoOk}=await checkTx(hash,inv);
+if(tx.successful&&hit&&memoOk){out.innerHTML='<span class=ok>✅ PAID — invoice settled.</span>\nTx: '+hash+'\nLedger: '+tx.ledger+' · '+tx.created_at+'\nFrom: '+hit.from+'\nAmount: '+hit.amount+' '+inv.code+' to '+hit.to+'\nMemo: '+tx.memo+'\n'+net().expert+'/tx/'+hash;}
+else out.innerHTML='<span class=bad>❌ NOT a match for this invoice.</span>\nSuccessful: '+tx.successful+' · payment match: '+!!hit+' · memo match: '+memoOk+' (on-chain memo: '+(tx.memo||'none')+')';return;}
+const pays=await jget(net().horizon+'/accounts/'+inv.dest+'/payments?order=desc&limit=50');const recs=pays._embedded.records||[];const cands=recs.filter(p=>paymentMatches(p,inv));
+for(const c of cands){const{tx,memoOk}=await checkTx(c.transaction_hash,inv);if(tx.successful&&memoOk){out.innerHTML='<span class=ok>✅ PAID — found by scanning destination.</span>\nTx: '+c.transaction_hash+'\nLedger: '+tx.ledger+' · '+tx.created_at+'\nFrom: '+c.from+'\nAmount: '+c.amount+' '+inv.code+'\nMemo: '+tx.memo+'\n'+net().expert+'/tx/'+c.transaction_hash;return;}}
+out.innerHTML='<span class=bad>⏳ NOT PAID YET</span> — no matching payment in the 50 most recent payments to this destination ('+cands.length+' amount/asset candidate(s), none with this memo).';
+}catch(e){out.innerHTML='<span class=bad>Error: '+e.message+'</span>';}};
+$('sample').onclick=async()=>{try{const d=await jget('https://horizon-testnet.stellar.org/transactions?order=desc&limit=1');const t=d._embedded.records[0];$('net').value='testnet';$('txhash').value=t.hash;$('verifyOut').textContent='Latest testnet tx loaded: '+t.hash+'\nLedger '+t.ledger+' · '+t.created_at+' · successful='+t.successful+'\nNow fill the invoice fields it should match and press Verify.';}catch(e){$('verifyOut').textContent='Error: '+e.message;}};
+async function rpc(method){const r=await fetch(net().rpc,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method})});if(!r.ok)throw new Error('RPC HTTP '+r.status);const d=await r.json();if(d.error)throw new Error(d.error.message||'RPC error');return d.result;}
+$('status').onclick=async()=>{const out=$('statusOut');out.textContent='Loading…';try{const[led,fee,latest,info]=await Promise.all([jget(net().horizon+'/ledgers?order=desc&limit=1'),jget(net().horizon+'/fee_stats'),rpc('getLatestLedger'),rpc('getNetwork')]);const l=led._embedded.records[0];
+out.textContent='Horizon: '+net().horizon+'\nLatest ledger: '+l.sequence+' · '+l.closed_at+'\nBase fee (mode): '+fee.fee_charged.mode+' stroops\n\nSoroban RPC: '+net().rpc+'\nLatest ledger: '+latest.sequence+' · protocol '+latest.protocolVersion+'\nNetwork passphrase: '+info.passphrase;}catch(e){out.innerHTML='<span class=bad>Error: '+e.message+'</span>';}};
+$('lookup').onclick=async()=>{const a=$('acct').value.trim();if(!isG(a)){$('acctOut').textContent='Enter a valid G-address.';return;}try{const d=await jget(net().horizon+'/accounts/'+a);$('acctOut').textContent=d.balances.map(b=>(b.asset_type==='native'?'XLM':b.asset_code)+': '+b.balance).join('\n')+'\nSequence: '+d.sequence;}catch(e){$('acctOut').textContent='Not found / error: '+e.message;}};
+(function(){const h=new URLSearchParams(location.hash.slice(1));if(h.get('dest')){$('net').value=h.get('net')||'testnet';$('dest').value=h.get('dest');$('amount').value=h.get('amount')||'';$('memo').value=h.get('memo')||'';if(h.get('code')&&h.get('code')!=='XLM'){$('asset').value='custom';$('issuer').value=h.get('code')+':'+(h.get('issuer')||'');}$('make').click();}$('status').click();})();
+</script></body></html>
